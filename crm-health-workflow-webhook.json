@@ -1,0 +1,142 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "crm-health-trigger",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [100, 300],
+      "webhookId": "crm-health-trigger"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"status\": \"accepted\", \"message\": \"CRM health analysis triggered\" }",
+        "options": {}
+      },
+      "id": "respond-to-webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [300, 150]
+    },
+    {
+      "parameters": {
+        "url": "https://api.hubapi.com/crm/v3/objects/deals",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_HUBSPOT_TOKEN"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "properties",
+              "value": "dealname,amount,dealstage,closedate,description"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fetch-hubspot-deals",
+      "name": "Fetch HubSpot Deals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const deals = items[0].json.results || [];\nreturn deals.map(deal => ({\n  json: {\n    id: deal.id,\n    name: deal.properties.dealname,\n    amount: deal.properties.amount,\n    stage: deal.properties.dealstage,\n    close_date: deal.properties.closedate,\n    description: deal.properties.description || \"No description provided.\"\n  }\n}));"
+      },
+      "id": "process-pipeline-data",
+      "name": "Process Pipeline Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "YOUR_GEMINI_API_KEY"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"contents\":[{\"parts\":[{\"text\":\"Analyze this CRM deal in 1 sentence. Name: {{ $json.name }}. Stage: {{ $json.stage }}. Amount: ${{ $json.amount }}. Description: {{ $json.description }}\"}]}]}",
+        "options": {}
+      },
+      "id": "gemini-health-analysis",
+      "name": "Gemini Health Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const lines = items.map((item, i) => {\n  const text = item.json.candidates?.[0]?.content?.parts?.[0]?.text || 'No analysis';\n  return `${i + 1}. ${text}`;\n});\nreturn [{ json: { summary: `*CRM Pipeline Health Report*\\n\\n${lines.join('\\n\\n')}` } }];"
+      },
+      "id": "aggregate-analyses",
+      "name": "Aggregate Analyses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "YOUR_SLACK_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"text\": {{ JSON.stringify($json.summary) }} }",
+        "options": {}
+      },
+      "id": "send-slack-alert",
+      "name": "Send Slack Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1100, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [{ "node": "Respond to Webhook", "type": "main", "index": 0 }],
+        [{ "node": "Fetch HubSpot Deals", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch HubSpot Deals": {
+      "main": [[{ "node": "Process Pipeline Data", "type": "main", "index": 0 }]]
+    },
+    "Process Pipeline Data": {
+      "main": [[{ "node": "Gemini Health Analysis", "type": "main", "index": 0 }]]
+    },
+    "Gemini Health Analysis": {
+      "main": [[{ "node": "Aggregate Analyses", "type": "main", "index": 0 }]]
+    },
+    "Aggregate Analyses": {
+      "main": [[{ "node": "Send Slack Alert", "type": "main", "index": 0 }]]
+    }
+  }
+}
